@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NYC Motorcycle Chase</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #0a0a0a;
+            font-family: 'Arial Black', sans-serif;
+        }
+        
+        #gameCanvas {
+            border: 4px solid #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+        }
+        
+        .controls {
+            margin-top: 20px;
+            color: #FFD700;
+            text-align: center;
+            font-size: 16px;
+            background: rgba(0,0,0,0.7);
+            padding: 15px 30px;
+            border-radius: 10px;
+        }
+        
+        .score {
+            color: #FFD700;
+            font-size: 24px;
+            margin-bottom: 10px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px #000;
+        }
+        
+        .title {
+            color: #fff;
+            font-size: 32px;
+            margin-bottom: 5px;
+            font-weight: bold;
+            text-shadow: 3px 3px 6px #000;
+            letter-spacing: 2px;
+        }
+    </style>
+</head>
+<body>
+    <div class="title">NYC MIDNIGHT RIDE</div>
+    <div class="score">Distance: <span id="score">0</span>m</div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div class="controls">
+        <p><strong>W</strong> - Wheelie | <strong>F</strong> - Rev Engine & Flames | <strong>A/D</strong> - Move Left/Right</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let score = 0;
+        let gameSpeed = 6;
+        let scrollOffset = 0;
+        let audioCtx;
+        let lastSirenDistance = 0;
+        
+        const player = {
+            x: 200, y: 430, wheelie: false, wheelieAngle: 0,
+            revving: false, revTime: 0
+        };
+        
+        const policeCar = { x: -300, y: canvas.height - 150, speed: 5.5, maxDistance: 280 };
+        const keys = {};
+        let buildings = [];
+        let fires = [];
+        
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+        
+        function playRevSound() {
+            if (!audioCtx) initAudio();
+            
+            // Create authentic Harley Davidson V-Twin rumble
+            const now = audioCtx.currentTime;
+            
+            // Main engine oscillator (lower frequency for V-twin rumble)
+            const osc1 = audioCtx.createOscillator();
+            const gain1 = audioCtx.createGain();
+            osc1.type = 'sawtooth';
+            osc1.frequency.setValueAtTime(65, now);
+            osc1.frequency.exponentialRampToValueAtTime(140, now + 0.4);
+            osc1.frequency.exponentialRampToValueAtTime(75, now + 0.8);
+            gain1.gain.setValueAtTime(0.35, now);
+            gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.8);
+            osc1.connect(gain1);
+            gain1.connect(audioCtx.destination);
+            
+            // Second oscillator for V-twin characteristic (slightly detuned)
+            const osc2 = audioCtx.createOscillator();
+            const gain2 = audioCtx.createGain();
+            osc2.type = 'sawtooth';
+            osc2.frequency.setValueAtTime(68, now);
+            osc2.frequency.exponentialRampToValueAtTime(145, now + 0.4);
+            osc2.frequency.exponentialRampToValueAtTime(78, now + 0.8);
+            gain2.gain.setValueAtTime(0.3, now);
+            gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.8);
+            osc2.connect(gain2);
+            gain2.connect(audioCtx.destination);
+            
+            // Bass rumble for that deep Harley sound
+            const bass = audioCtx.createOscillator();
+            const bassGain = audioCtx.createGain();
+            bass.type = 'sine';
+            bass.frequency.setValueAtTime(32, now);
+            bass.frequency.exponentialRampToValueAtTime(70, now + 0.4);
+            bass.frequency.exponentialRampToValueAtTime(35, now + 0.8);
+            bassGain.gain.setValueAtTime(0.4, now);
+            bassGain.gain.exponentialRampToValueAtTime(0.01, now + 0.8);
+            bass.connect(bassGain);
+            bassGain.connect(audioCtx.destination);
+            
+            osc1.start(now);
+            osc1.stop(now + 0.8);
+            osc2.start(now);
+            osc2.stop(now + 0.8);
+            bass.start(now);
+            bass.stop(now + 0.8);
+        }
+        
+        function playSirenSound() {
+            if (!audioCtx) initAudio();
+            
+            const now = audioCtx.currentTime;
+            
+            // Wail siren (rising and falling pitch)
+            const siren = audioCtx.createOscillator();
+            const sirenGain = audioCtx.createGain();
+            siren.type = 'sawtooth';
+            
+            // Create the classic wail pattern: low to high to low
+            siren.frequency.setValueAtTime(700, now);
+            siren.frequency.linearRampToValueAtTime(1200, now + 0.7);
+            siren.frequency.linearRampToValueAtTime(700, now + 1.4);
+            
+            sirenGain.gain.setValueAtTime(0.35, now);
+            sirenGain.gain.setValueAtTime(0.35, now + 1.3);
+            sirenGain.gain.linearRampToValueAtTime(0, now + 1.5);
+            
+            siren.connect(sirenGain);
+            sirenGain.connect(audioCtx.destination);
+            
+            siren.start(now);
+            siren.stop(now + 1.5);
+            
+            // Add harmonics for more realistic siren
+            const siren2 = audioCtx.createOscillator();
+            const siren2Gain = audioCtx.createGain();
+            siren2.type = 'square';
+            siren2.frequency.setValueAtTime(750, now);
+            siren2.frequency.linearRampToValueAtTime(1250, now + 0.7);
+            siren2.frequency.linearRampToValueAtTime(750, now + 1.4);
+            
+            siren2Gain.gain.setValueAtTime(0.2, now);
+            siren2Gain.gain.setValueAtTime(0.2, now + 1.3);
+            siren2Gain.gain.linearRampToValueAtTime(0, now + 1.5);
+            
+            siren2.connect(siren2Gain);
+            siren2Gain.connect(audioCtx.destination);
+            
+            siren2.start(now);
+            siren2.stop(now + 1.5);
+        }
+        
+        function playGunshotSound() {
+            if (!audioCtx) initAudio();
+            
+            const now = audioCtx.currentTime;
+            
+            // Create gunshot with noise and quick attack/decay
+            const bufferSize = audioCtx.sampleRate * 0.5;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            
+            // Generate white noise for gunshot
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+            
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = buffer;
+            
+            const noiseGain = audioCtx.createGain();
+            noiseGain.gain.setValueAtTime(0.8, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+            
+            // Bass punch for the gunshot
+            const bass = audioCtx.createOscillator();
+            const bassGain = audioCtx.createGain();
+            bass.type = 'sine';
+            bass.frequency.setValueAtTime(100, now);
+            bass.frequency.exponentialRampToValueAtTime(30, now + 0.05);
+            
+            bassGain.gain.setValueAtTime(0.6, now);
+            bassGain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+            
+            // High frequency crack
+            const crack = audioCtx.createOscillator();
+            const crackGain = audioCtx.createGain();
+            crack.type = 'square';
+            crack.frequency.setValueAtTime(3000, now);
+            crack.frequency.exponentialRampToValueAtTime(100, now + 0.03);
+            
+            crackGain.gain.setValueAtTime(0.4, now);
+            crackGain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+            
+            noise.connect(noiseGain);
+            noiseGain.connect(audioCtx.destination);
+            
+            bass.connect(bassGain);
+            bassGain.connect(audioCtx.destination);
+            
+            crack.connect(crackGain);
+            crackGain.connect(audioCtx.destination);
+            
+            noise.start(now);
+            noise.stop(now + 0.1);
+            bass.start(now);
+            bass.stop(now + 0.1);
+            crack.start(now);
+            crack.stop(now + 0.1);
+        }
+        
+        function initBuildings() {
+            for (let i = 0; i < 30; i++) {
+                buildings.push({
+                    x: i * 120, height: Math.random() * 200 + 150,
+                    width: 110, graffiti: Math.floor(Math.random() * 5)
+                });
+            }
+        }
+        
+        function addNewBuildingSet() {
+            // Add 10 new buildings to the end
+            const lastBuilding = buildings[buildings.length - 1];
+            for (let i = 1; i <= 10; i++) {
+                buildings.push({
+                    x: lastBuilding.x + (i * 120),
+                    height: Math.random() * 200 + 150,
+                    width: 110,
+                    graffiti: Math.floor(Math.random() * 5)
+                });
+            }
+        }
+        
+        function initFires() {
+            for (let i = 0; i < 8; i++) {
+                fires.push({
+                    x: Math.random() * 2000 + 500,
+                    y: canvas.height - 120,
+                    size: Math.random() * 20 + 15,
+                    flicker: Math.random() * Math.PI * 2
+                });
+            }
+        }
+        
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            if (e.key.toLowerCase() === 'w' && !player.wheelie) {
+                player.wheelie = true;
+            }
+            if (e.key.toLowerCase() === 'f' && !player.revving) {
+                player.revving = true;
+                player.revTime = 30;
+                playRevSound();
+            }
+        });
+        
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+            if (e.key.toLowerCase() === 'w') {
+                player.wheelie = false;
+            }
+        });
+        
+        function drawPlayer() {
+            const x = player.x, y = player.y;
+            
+            ctx.save();
+            
+            // Apply wheelie rotation
+            if (player.wheelie) {
+                player.wheelieAngle = Math.min(player.wheelieAngle + 2, 25);
+                ctx.translate(x - 20, y + 55);
+                ctx.rotate((-player.wheelieAngle * Math.PI) / 180);
+                ctx.translate(-(x - 20), -(y + 55));
+            } else {
+                player.wheelieAngle = Math.max(player.wheelieAngle - 2, 0);
+                if (player.wheelieAngle > 0) {
+                    ctx.translate(x - 20, y + 55);
+                    ctx.rotate((-player.wheelieAngle * Math.PI) / 180);
+                    ctx.translate(-(x - 20), -(y + 55));
+                }
+            }
+            
+            // Rev exhaust flames
+            if (player.revving) {
+                player.revTime--;
+                if (player.revTime <= 0) {
+                    player.revving = false;
+                }
+                
+                // Big exhaust flames
+                ctx.fillStyle = '#ff6600';
+                ctx.beginPath();
+                ctx.moveTo(x - 40, y + 52);
+                ctx.lineTo(x - 60, y + 48);
+                ctx.lineTo(x - 55, y + 52);
+                ctx.lineTo(x - 65, y + 50);
+                ctx.lineTo(x - 60, y + 56);
+                ctx.fill();
+                
+                ctx.fillStyle = '#ff4400';
+                ctx.beginPath();
+                ctx.moveTo(x - 38, y + 55);
+                ctx.lineTo(x - 58, y + 51);
+                ctx.lineTo(x - 53, y + 55);
+                ctx.lineTo(x - 63, y + 53);
+                ctx.lineTo(x - 58, y + 59);
+                ctx.fill();
+                
+                // Bright yellow core
+                ctx.fillStyle = '#ffff00';
+                ctx.beginPath();
+                ctx.moveTo(x - 40, y + 52);
+                ctx.lineTo(x - 50, y + 50);
+                ctx.lineTo(x - 48, y + 54);
+                ctx.fill();
+            }
+            
+            // MOTORCYCLE - More detailed Harley
+            
+            // Rear wheel with spokes
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.arc(x - 35, y + 55, 20, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#888';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            
+            // Spokes
+            ctx.strokeStyle = '#666';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 8; i++) {
+                const angle = (i * Math.PI) / 4;
+                ctx.beginPath();
+                ctx.moveTo(x - 35, y + 55);
+                ctx.lineTo(x - 35 + Math.cos(angle) * 18, y + 55 + Math.sin(angle) * 18);
+                ctx.stroke();
+            }
+            
+            // Tire tread
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.arc(x - 35, y + 55, 17, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            // Front wheel with spokes
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.arc(x + 40, y + 55, 20, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#888';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            
+            // Front spokes
+            ctx.strokeStyle = '#666';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 8; i++) {
+                const angle = (i * Math.PI) / 4;
+                ctx.beginPath();
+                ctx.moveTo(x + 40, y + 55);
+                ctx.lineTo(x + 40 + Math.cos(angle) * 18, y + 55 + Math.sin(angle) * 18);
+                ctx.stroke();
+            }
+            
+            // Front tire tread
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.arc(x + 40, y + 55, 17, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            // Rear fender
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.arc(x - 35, y + 40, 25, 0, Math.PI, true);
+            ctx.fill();
+            
+            // Chrome exhaust pipes (dual)
+            ctx.strokeStyle = '#c0c0c0';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(x - 10, y + 45);
+            ctx.lineTo(x - 40, y + 52);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x - 8, y + 48);
+            ctx.lineTo(x - 38, y + 55);
+            ctx.stroke();
+            
+            // Exhaust glow
+            ctx.fillStyle = '#ff4400';
+            ctx.beginPath();
+            ctx.arc(x - 40, y + 52, 3, 0, Math.PI * 2);
+            ctx.arc(x - 38, y + 55, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Engine block
+            ctx.fillStyle = '#2a2a2a';
+            ctx.fillRect(x - 15, y + 35, 35, 20);
+            ctx.strokeStyle = '#c0c0c0';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x - 15, y + 35, 35, 20);
+            
+            // Engine fins
+            ctx.strokeStyle = '#444';
+            ctx.lineWidth = 2;
+            for (let i = 0; i < 5; i++) {
+                ctx.beginPath();
+                ctx.moveTo(x - 15 + i * 7, y + 37);
+                ctx.lineTo(x - 15 + i * 7, y + 53);
+                ctx.stroke();
+            }
+            
+            // Frame
+            ctx.strokeStyle = '#1a1a1a';
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(x - 35, y + 55);
+            ctx.lineTo(x, y + 30);
+            ctx.lineTo(x + 40, y + 55);
+            ctx.stroke();
+            
+            // Seat (brown leather)
+            ctx.fillStyle = '#8b4513';
+            ctx.beginPath();
+            ctx.ellipse(x - 5, y + 20, 30, 12, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#654321';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // Stitching on seat
+            ctx.strokeStyle = '#d2691e';
+            ctx.lineWidth = 1;
+            for (let i = -20; i < 20; i += 8) {
+                ctx.beginPath();
+                ctx.moveTo(x - 5 + i, y + 18);
+                ctx.lineTo(x - 5 + i, y + 22);
+                ctx.stroke();
+            }
+            
+            // Gas tank (glossy black with flame)
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.ellipse(x + 10, y + 15, 30, 18, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Tank shine
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.beginPath();
+            ctx.ellipse(x + 15, y + 10, 15, 8, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Flame decals
+            ctx.fillStyle = '#ff4400';
+            ctx.beginPath();
+            ctx.moveTo(x - 10, y + 15);
+            ctx.lineTo(x, y + 10);
+            ctx.lineTo(x - 5, y + 15);
+            ctx.lineTo(x + 5, y + 12);
+            ctx.lineTo(x, y + 20);
+            ctx.fill();
+            
+            ctx.fillStyle = '#ff6600';
+            ctx.beginPath();
+            ctx.moveTo(x + 15, y + 13);
+            ctx.lineTo(x + 25, y + 10);
+            ctx.lineTo(x + 20, y + 16);
+            ctx.lineTo(x + 30, y + 15);
+            ctx.lineTo(x + 23, y + 20);
+            ctx.fill();
+            
+            // Handlebars (chrome)
+            ctx.strokeStyle = '#c0c0c0';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(x + 25, y + 12);
+            ctx.lineTo(x + 20, y + 2);
+            ctx.lineTo(x + 30, y - 3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x + 25, y + 12);
+            ctx.lineTo(x + 20, y + 2);
+            ctx.lineTo(x + 10, y - 3);
+            ctx.stroke();
+            
+            // Grips
+            ctx.fillStyle = '#000';
+            ctx.fillRect(x + 28, y - 5, 8, 4);
+            ctx.fillRect(x + 8, y - 5, 8, 4);
+            
+            // Front fork
+            ctx.strokeStyle = '#c0c0c0';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(x + 20, y + 10);
+            ctx.lineTo(x + 40, y + 40);
+            ctx.stroke();
+            
+            // Front fender
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.arc(x + 40, y + 40, 23, 0, Math.PI, true);
+            ctx.fill();
+            
+            // Headlight (bright)
+            ctx.fillStyle = '#ffff00';
+            ctx.beginPath();
+            ctx.arc(x + 42, y + 35, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(x + 43, y + 34, 4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Headlight beam
+            ctx.fillStyle = 'rgba(255, 255, 0, 0.2)';
+            ctx.beginPath();
+            ctx.moveTo(x + 50, y + 30);
+            ctx.lineTo(x + 150, y + 20);
+            ctx.lineTo(x + 150, y + 50);
+            ctx.lineTo(x + 50, y + 40);
+            ctx.fill();
+            
+            // RIDER
+            
+            // Legs (blue jeans)
+            ctx.strokeStyle = '#1e3a8a';
+            ctx.lineWidth = 7;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(x, y + 15);
+            ctx.lineTo(x - 12, y + 38);
+            ctx.lineTo(x - 18, y + 50);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y + 15);
+            ctx.lineTo(x + 18, y + 38);
+            ctx.lineTo(x + 28, y + 50);
+            ctx.stroke();
+            
+            // Boots (black leather)
+            ctx.fillStyle = '#000';
+            ctx.fillRect(x - 23, y + 48, 12, 14);
+            ctx.fillRect(x + 26, y + 48, 12, 14);
+            ctx.strokeStyle = '#444';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x - 23, y + 48, 12, 14);
+            ctx.strokeRect(x + 26, y + 48, 12, 14);
+            
+            // Torso (black leather jacket)
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(x - 18, y - 15, 36, 35);
+            
+            // Jacket collar
+            ctx.fillStyle = '#0a0a0a';
+            ctx.beginPath();
+            ctx.moveTo(x - 18, y - 15);
+            ctx.lineTo(x - 10, y - 8);
+            ctx.lineTo(x, y - 15);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(x + 18, y - 15);
+            ctx.lineTo(x + 10, y - 8);
+            ctx.lineTo(x, y - 15);
+            ctx.fill();
+            
+            // Zipper (silver)
+            ctx.strokeStyle = '#c0c0c0';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(x, y - 15);
+            ctx.lineTo(x, y + 20);
+            ctx.stroke();
+            
+            // Zipper pull
+            ctx.fillStyle = '#c0c0c0';
+            ctx.beginPath();
+            ctx.moveTo(x, y - 10);
+            ctx.lineTo(x - 4, y - 8);
+            ctx.lineTo(x - 4, y - 4);
+            ctx.lineTo(x, y - 6);
+            ctx.fill();
+            
+            // Arms (leather sleeves)
+            ctx.strokeStyle = '#1a1a1a';
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(x - 18, y - 10);
+            ctx.lineTo(x - 8, y + 5);
+            ctx.lineTo(x - 12, y + 18);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x + 18, y - 10);
+            ctx.lineTo(x + 25, y);
+            ctx.lineTo(x + 28, y + 8);
+            ctx.stroke();
+            
+            // Gloves (black)
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(x - 12, y + 18, 5, 0, Math.PI * 2);
+            ctx.arc(x + 28, y + 8, 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Head (skin tone)
+            ctx.fillStyle = '#d4a574';
+            ctx.beginPath();
+            ctx.arc(x, y - 25, 14, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Bandana ACROSS FACE (red)
+            ctx.fillStyle = '#cc0000';
+            ctx.fillRect(x - 16, y - 28, 32, 12);
+            
+            // Bandana knot at back
+            ctx.fillStyle = '#cc0000';
+            ctx.beginPath();
+            ctx.moveTo(x + 14, y - 22);
+            ctx.lineTo(x + 20, y - 25);
+            ctx.lineTo(x + 18, y - 18);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(x + 14, y - 24);
+            ctx.lineTo(x + 20, y - 28);
+            ctx.lineTo(x + 18, y - 20);
+            ctx.fill();
+            
+            // Eyes (showing above bandana)
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.ellipse(x - 6, y - 30, 5, 4, 0, 0, Math.PI * 2);
+            ctx.ellipse(x + 6, y - 30, 5, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(x - 5, y - 30, 3, 0, Math.PI * 2);
+            ctx.arc(x + 7, y - 30, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Hair
+            ctx.fillStyle = '#2a2a2a';
+            ctx.beginPath();
+            ctx.arc(x, y - 32, 14, Math.PI, 0, true);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+        
+        function drawPoliceCar() {
+            const x = policeCar.x, y = policeCar.y;
+            
+            // Car body
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(x, y, 85, 38);
+            ctx.fillRect(x + 12, y - 22, 60, 22);
+            
+            // NYPD markings
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(x + 5, y + 10, 75, 10);
+            ctx.fillStyle = '#0066cc';
+            ctx.fillRect(x + 5, y + 20, 75, 10);
+            
+            // Windows
+            ctx.fillStyle = '#333';
+            ctx.fillRect(x + 16, y - 20, 24, 18);
+            ctx.fillRect(x + 45, y - 20, 24, 18);
+            
+            // Wheels
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(x + 18, y + 38, 9, 0, Math.PI * 2);
+            ctx.arc(x + 67, y + 38, 9, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Siren lights (alternating)
+            if (Math.floor(scrollOffset / 10) % 2 === 0) {
+                ctx.fillStyle = '#ff0000';
+                ctx.fillRect(x + 28, y - 28, 14, 6);
+                ctx.shadowColor = '#ff0000';
+                ctx.shadowBlur = 15;
+                ctx.fillRect(x + 28, y - 28, 14, 6);
+                ctx.shadowBlur = 0;
+            } else {
+                ctx.fillStyle = '#0000ff';
+                ctx.fillRect(x + 45, y - 28, 14, 6);
+                ctx.shadowColor = '#0000ff';
+                ctx.shadowBlur = 15;
+                ctx.fillRect(x + 45, y - 28, 14, 6);
+                ctx.shadowBlur = 0;
+            }
+            
+            // NYPD text
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 11px Arial';
+            ctx.fillText('NYPD', x + 32, y + 16);
+        }
+        
+        function drawGraffiti(x, y, type) {
+            const tags = ['BROOKLYN', 'NYC', 'QUEENS', 'BRONX', 'MANHATTAN'];
+            const colors = ['#ff00ff', '#00ff00', '#ffff00', '#ff4444', '#00ffff'];
+            
+            ctx.save();
+            
+            // Main text with outline
+            ctx.strokeStyle = colors[type];
+            ctx.lineWidth = 5;
+            ctx.font = 'bold italic 30px Arial';
+            ctx.strokeText(tags[type], x, y);
+            
+            ctx.fillStyle = colors[type];
+            ctx.fillText(tags[type], x, y);
+            
+            // Drip effect
+            ctx.fillStyle = colors[type];
+            const textWidth = ctx.measureText(tags[type]).width;
+            const numDrips = Math.floor(textWidth / 20);
+            
+            for (let i = 0; i < numDrips; i++) {
+                const dripX = x + (i * textWidth / numDrips) + Math.random() * 15;
+                const dripLength = Math.random() * 20 + 10;
+                
+                // Drip shape
+                ctx.beginPath();
+                ctx.moveTo(dripX, y + 2);
+                ctx.quadraticCurveTo(dripX - 2, y + dripLength / 2, dripX, y + dripLength);
+                ctx.quadraticCurveTo(dripX + 2, y + dripLength / 2, dripX, y + 2);
+                ctx.fill();
+                
+                // Drip drop at bottom
+                ctx.beginPath();
+                ctx.arc(dripX, y + dripLength, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            ctx.restore();
+        }
+        
+        function drawBackground() {
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#0a0a1e');
+            gradient.addColorStop(1, '#1a1a3e');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Stars
+            ctx.fillStyle = '#fff';
+            for (let i = 0; i < 50; i++) {
+                ctx.fillRect((i * 137 + scrollOffset * 0.1) % canvas.width, (i * 73) % (canvas.height - 150), 2, 2);
+            }
+            
+            // Moon
+            ctx.fillStyle = '#f0f0f0';
+            ctx.beginPath();
+            ctx.arc(650, 80, 35, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Buildings - fill entire background (scroll at same speed as game)
+            buildings.forEach((building, index) => {
+                const buildingX = building.x - scrollOffset;
+                
+                // Remove buildings that are far off screen to the left
+                if (buildingX < -building.width - 200) {
+                    buildings.splice(index, 1);
+                    return;
+                }
+                
+                // If we can see the end, add more buildings
+                if (index === buildings.length - 1 && buildingX < canvas.width + 500) {
+                    addNewBuildingSet();
+                }
+                
+                // Brick building - extends to top of canvas
+                ctx.fillStyle = '#4a2c2a';
+                ctx.fillRect(buildingX, 100, building.width, canvas.height - 250);
+                
+                // Brick pattern
+                ctx.strokeStyle = '#3a1c1a';
+                ctx.lineWidth = 1;
+                for (let i = 0; i < canvas.height - 250; i += 15) {
+                    ctx.beginPath();
+                    ctx.moveTo(buildingX, 100 + i);
+                    ctx.lineTo(buildingX + building.width, 100 + i);
+                    ctx.stroke();
+                }
+                
+                // Windows (lit up NYC style) - more rows
+                for (let i = 120; i < canvas.height - 270; i += 30) {
+                    for (let j = 10; j < building.width - 10; j += 22) {
+                        ctx.fillStyle = Math.random() > 0.3 ? '#ffeb3b' : '#2a2a2a';
+                        ctx.fillRect(buildingX + j, i, 15, 20);
+                    }
+                }
+                
+                // Graffiti with drips - lower on building
+                drawGraffiti(buildingX + 10, canvas.height - 165, building.graffiti);
+            });
+        }
+        
+        function drawStreet() {
+            // Sidewalk
+            ctx.fillStyle = '#3a3a3a';
+            ctx.fillRect(0, canvas.height - 150, canvas.width, 30);
+            
+            // Sidewalk cracks
+            ctx.strokeStyle = '#2a2a2a';
+            ctx.lineWidth = 2;
+            for (let i = -scrollOffset % 80; i < canvas.width; i += 80) {
+                ctx.beginPath();
+                ctx.moveTo(i, canvas.height - 150);
+                ctx.lineTo(i + 10, canvas.height - 120);
+                ctx.stroke();
+            }
+            
+            // Street
+            ctx.fillStyle = '#2a2a2a';
+            ctx.fillRect(0, canvas.height - 120, canvas.width, 120);
+            
+            // Draw fires on street
+            fires.forEach(fire => {
+                fire.x -= gameSpeed;
+                
+                // Reset fire position when off screen
+                if (fire.x < -50) {
+                    fire.x = canvas.width + Math.random() * 300;
+                    fire.size = Math.random() * 20 + 15;
+                }
+                
+                // Animate flicker
+                fire.flicker += 0.15;
+                const flickerAmount = Math.sin(fire.flicker) * 3;
+                
+                // Trash can fire base
+                ctx.fillStyle = '#333';
+                ctx.fillRect(fire.x - 15, fire.y - 25, 30, 25);
+                
+                // Fire flames (layered for depth)
+                // Bottom orange layer
+                ctx.fillStyle = '#ff6600';
+                ctx.beginPath();
+                ctx.moveTo(fire.x, fire.y - 25);
+                ctx.bezierCurveTo(
+                    fire.x - fire.size, fire.y - 35 - flickerAmount,
+                    fire.x - fire.size * 0.6, fire.y - 50 - flickerAmount * 2,
+                    fire.x, fire.y - 60 - flickerAmount * 2
+                );
+                ctx.bezierCurveTo(
+                    fire.x + fire.size * 0.6, fire.y - 50 - flickerAmount * 2,
+                    fire.x + fire.size, fire.y - 35 - flickerAmount,
+                    fire.x, fire.y - 25
+                );
+                ctx.fill();
+                
+                // Middle yellow layer
+                ctx.fillStyle = '#ffaa00';
+                ctx.beginPath();
+                ctx.moveTo(fire.x, fire.y - 28);
+                ctx.bezierCurveTo(
+                    fire.x - fire.size * 0.7, fire.y - 38 - flickerAmount,
+                    fire.x - fire.size * 0.5, fire.y - 48 - flickerAmount * 1.5,
+                    fire.x, fire.y - 55 - flickerAmount * 1.5
+                );
+                ctx.bezierCurveTo(
+                    fire.x + fire.size * 0.5, fire.y - 48 - flickerAmount * 1.5,
+                    fire.x + fire.size * 0.7, fire.y - 38 - flickerAmount,
+                    fire.x, fire.y - 28
+                );
+                ctx.fill();
+                
+                // Top bright yellow/white layer
+                ctx.fillStyle = '#ffff00';
+                ctx.beginPath();
+                ctx.moveTo(fire.x, fire.y - 30);
+                ctx.bezierCurveTo(
+                    fire.x - fire.size * 0.4, fire.y - 38 - flickerAmount * 0.5,
+                    fire.x - fire.size * 0.3, fire.y - 42 - flickerAmount,
+                    fire.x, fire.y - 48 - flickerAmount
+                );
+                ctx.bezierCurveTo(
+                    fire.x + fire.size * 0.3, fire.y - 42 - flickerAmount,
+                    fire.x + fire.size * 0.4, fire.y - 38 - flickerAmount * 0.5,
+                    fire.x, fire.y - 30
+                );
+                ctx.fill();
+                
+                // Glow effect
+                ctx.shadowColor = '#ff6600';
+                ctx.shadowBlur = 20;
+                ctx.fillStyle = 'rgba(255, 102, 0, 0.3)';
+                ctx.beginPath();
+                ctx.arc(fire.x, fire.y - 35, fire.size * 1.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                
+                // Embers rising
+                for (let i = 0; i < 3; i++) {
+                    const emberY = fire.y - 60 - (scrollOffset * 0.5 + i * 20) % 80;
+                    const emberX = fire.x + Math.sin(scrollOffset * 0.1 + i) * 10;
+                    ctx.fillStyle = 'rgba(255, 102, 0, 0.6)';
+                    ctx.beginPath();
+                    ctx.arc(emberX, emberY, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+            
+            // Yellow street lines
+            ctx.strokeStyle = '#ffcc00';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([20, 15]);
+            ctx.beginPath();
+            ctx.moveTo(0, canvas.height - 60);
+            ctx.lineTo(canvas.width, canvas.height - 60);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+        
+        function updatePlayer() {
+            if (keys['a'] && player.x > 50) player.x -= 5;
+            if (keys['d'] && player.x < canvas.width - 50) player.x += 5;
+        }
+        
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            scrollOffset += gameSpeed;
+            score = Math.floor(scrollOffset / 10);
+            document.getElementById('score').textContent = score;
+            
+            // Play siren every 10000m and add new buildings
+            if (score >= 10000 && Math.floor(score / 10000) > lastSirenDistance) {
+                lastSirenDistance = Math.floor(score / 10000);
+                playSirenSound();
+                addNewBuildingSet();
+            }
+            
+            drawBackground();
+            drawStreet();
+            drawPoliceCar();
+            updatePlayer();
+            drawPlayer();
+            
+            // Police follows but maintains distance
+            const distance = player.x - policeCar.x;
+            if (distance > policeCar.maxDistance) {
+                policeCar.x += policeCar.speed;
+            } else if (distance < policeCar.maxDistance - 50) {
+                policeCar.x -= 2;
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        initBuildings();
+        initFires();
+        gameLoop();
+    </script>
+</body>
+</html>
